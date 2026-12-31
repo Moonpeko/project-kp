@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistem Monitoring</title>
+    <meta name="theme-color" content="#004c97">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
+    <link rel="stylesheet" href="css/style.css?v=5">
+    <link rel="stylesheet" href="css/field-tagging.css" />
+</head>
+<body>
+    <!-- TOP BAR -->
+    <header class="topbar">
+        <div class="topbar-left">
+            <button id="toggleLeftBtn" class="icon-btn" title="Buka/tutup panel kiri" aria-label="Toggle sidebar kiri">☰</button>
+            <div class="brand">
+                <div class="brand-badge">
+                    <img src="/assets/logo_pln.png" alt="Logo PLN">
+                </div>
+                <div class="brand-text">
+                    <h1>Sistem Monitoring Distribusi</h1>
+                    <p>Monitoring Jaringan Distribusi</p>
+                </div>
+            </div>
+            <span id="dataSourceBadge" class="source-badge">Simulasi</span>
+        </div>
+
+        <nav class="topbar-center" id="kpiBar" aria-label="Filter status jaringan">
+            <button class="kpi-pill active" data-status="all">
+                <span class="dot" style="background:#004c97"></span>
+                Semua <strong id="countAll">0</strong>
+            </button>
+            <button class="kpi-pill" data-status="Normal">
+                <span class="dot" style="background:#16a34a"></span>
+                Normal <strong id="countNormal">0</strong>
+            </button>
+            <button class="kpi-pill" data-status="Pemeliharaan">
+                <span class="dot" style="background:#f59e0b"></span>
+                Pemeliharaan <strong id="countPemeliharaan">0</strong>
+            </button>
+            <button class="kpi-pill" data-status="Gangguan">
+                <span class="dot" style="background:#dc2626"></span>
+                Gangguan <strong id="countGangguan">0</strong>
+            </button>
+            <button class="kpi-pill" data-status="Simulasi">
+                <span class="dot" style="background:#00a2e9"></span>
+                Simulasi <strong id="countSimulasi">0</strong>
+            </button>
+        </nav>
+
+        <div class="topbar-right">
+            <button id="chartBtn" class="btn-outline" title="Ringkasan Grafik per Kabupaten">📊 Grafik</button>
+            <input type="file" id="excelUpload" accept=".xlsx,.xls,.csv" hidden>
+            <button id="uploadBtn" class="btn-primary">⬆ Import Data</button>
+            <button id="toggleRightBtn" class="icon-btn mobile-only" title="Buka/tutup layer" aria-label="Toggle panel layer">Layers</button>
+        </div>
+    </header>
+
+    <!-- MAIN WORKSPACE (3 KOLOM) -->
+    <div class="workspace">
+        <!-- SIDEBAR KIRI -->
+        <aside class="sidebar sidebar-left" id="leftSidebar">
+            <div class="sidebar-scroll">
+                <!-- 2 Kartu Ringkasan -->
+                <div class="stat-grid">
+                    <div class="stat-card">
+                        <span class="stat-label">TOTAL ASET</span>
+                        <strong class="stat-value" id="statTotal">0</strong>
+                        <span class="stat-sub" id="statNormalPct">0% Normal</span>
+                    </div>
+                    <div class="stat-card alert">
+                        <span class="stat-label">TITIK GANGGUAN</span>
+                        <strong class="stat-value danger" id="statGangguan">0</strong>
+                        <span class="stat-sub" id="statPemeliharaanSub">0 Pemeliharaan</span>
+                    </div>
+                </div>
+
+                <!-- 3 Tombol Aksi Cepat -->
+                <div class="section-block">
+                    <div class="section-title">AKSI CEPAT</div>
+                    <div class="quick-grid">
+                        <button id="homeBtn" class="quick-btn" title="Reset view ke Pulau Madura">
+                            <span>🏠</span>
+                            <small>Madura</small>
+                        </button>
+                        <button id="locateBtn" class="quick-btn" title="Temukan lokasi GPS saya">
+                            <span>🎯</span>
+                            <small>GPS</small>
+                        </button>
+                        <button id="resetDataBtn" class="quick-btn" title="Kembali ke data simulasi awal" disabled>
+                            <span>🔄</span>
+                            <small>Reset Data</small>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Tabs: DAFTAR TITIK | DETAIL | TAGGING -->
+                <div class="tab-bar">
+                    <button class="tab-btn active" data-tab="list">
+                        DAFTAR TITIK <span id="totalLocations" class="tab-count">0</span>
+                    </button>
+                    <button class="tab-btn" data-tab="detail">DETAIL</button>
+                    <button class="tab-btn" data-tab="tagging">TAGGING</button>
+                </div>
+
+                <!-- Tab 1: Daftar Titik -->
+                <div id="tabList" class="tab-pane active">
+                    <input
+                        type="text"
+                        id="searchInput"
+                        class="search-input"
+                        placeholder="Cari gardu, penyulang, atau lokasi..."
+                    >
+
+                    <div class="chip-group" id="districtChips">
+                        <button class="chip active" data-district="all">Semua</button>
+                        <button class="chip" data-district="Bangkalan">Bangkalan</button>
+                        <button class="chip" data-district="Sampang">Sampang</button>
+                        <button class="chip" data-district="Pamekasan">Pamekasan</button>
+                        <button class="chip" data-district="Sumenep">Sumenep</button>
+                    </div>
+
+                    <p id="uploadStatus" class="upload-note">Mode simulasi aktif (data.js).</p>
+
+                    <div class="location-list" id="locationList"></div>
+                </div>
+
+                <!-- Tab 2: Detail Titik -->
+                <div id="tabDetail" class="tab-pane">
+                    <div id="detailEmpty" class="empty-detail">
+                        <p>Belum ada titik yang dipilih.</p>
+                        <small>Klik salah satu marker di peta atau kartu di tab <strong>Daftar Titik</strong>.</small>
+                    </div>
+
+                    <div id="detailContent" class="detail-content hidden">
+                        <span id="locationStatus" class="status-badge">Simulasi</span>
+                        <h2 id="locationName">-</h2>
+                        <p id="locationDescription" class="detail-desc">-</p>
+
+                        <div class="detail-grid">
+                            <div class="detail-item">
+                                <span>Kabupaten</span>
+                                <strong id="locationDistrict">-</strong>
+                            </div>
+                            <div class="detail-item">
+                                <span>Kategori</span>
+                                <strong id="locationCategory">-</strong>
+                            </div>
+                            <div class="detail-item full">
+                                <span>Koordinat</span>
+                                <strong id="locationCoordinates">-</strong>
+                            </div>
+                            <div class="detail-item full hidden" id="distanceBox">
+                                <span>Jarak dari Posisi Anda</span>
+                                <strong id="locationDistance">-</strong>
+                            </div>
+                        </div>
+
+                        <div class="detail-actions">
+                            <button id="copyCoordBtn" class="btn-secondary">📋 Salin Koordinat</button>
+                            <button id="shareLinkBtn" class="btn-secondary">🔗 Share Link</button>
+                        </div>
+
+                        <a
+                            id="gmapsBtn"
+                            class="btn-gmaps"
+                            href="#"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            📍 Arahkan di Google Maps
+                        </a>
+                    </div>
+                </div>
+
+                <!-- Tab 3: Field Tagging & Import Excel Otomatis -->
+                <div id="tabTagging" class="tab-pane">
+                    <div id="fieldPanel"></div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- PETA TENGAH -->
+        <main class="map-area">
+            <div id="map"></div>
+
+            <!-- Toolbar Vertikal Kiri Atas -->
+            <div class="map-toolbar">
+                <button id="tbSearchBtn" class="tb-btn" title="Fokus ke pencarian">🔍</button>
+                <button id="tbGpsBtn" class="tb-btn" title="Lokasi GPS saya">📍</button>
+                <button id="tbHomeBtn" class="tb-btn" title="Reset view Pulau Madura">🏠</button>
+                <button id="tbFeederBtn" class="tb-btn active" title="Toggle Jalur Penyulang">〰</button>
+                <button id="tbChartBtn" class="tb-btn" title="Ringkasan Grafik">📊</button>
+            </div>
+
+            <!-- Kontrol Kanan Bawah (Zoom + Crosshair) -->
+            <div class="map-bottom-right">
+                <button id="zoomInBtn" class="tb-btn" title="Perbesar">+</button>
+                <button id="zoomOutBtn" class="tb-btn" title="Perkecil">−</button>
+                <button id="crosshairBtn" class="tb-btn" title="Reset ke Madura / GPS">⌖</button>
+            </div>
+
+            <!-- Bar Legenda Bawah Kiri (Collapsible) -->
+            <div class="legend-box" id="legendBox">
+                <button class="legend-header" id="legendToggle">
+                    <span>LEGENDA STATUS</span>
+                    <span id="legendArrow">▾</span>
+                </button>
+                <div class="legend-body" id="legendBody">
+                    <div class="legend-item"><span class="l-dot" style="background:#16a34a"></span> Normal</div>
+                    <div class="legend-item"><span class="l-dot" style="background:#f59e0b"></span> Pemeliharaan</div>
+                    <div class="legend-item"><span class="l-dot pulse-mini" style="background:#dc2626"></span> Gangguan</div>
+                    <div class="legend-item"><span class="l-dot" style="background:#00a2e9"></span> Simulasi</div>
+                    <div class="legend-item"><span class="l-line"></span> Jalur Penyulang</div>
+                </div>
+            </div>
+        </main>
+
+        <!-- SIDEBAR KANAN: LAYER & BASEMAP (Collapsible) -->
+        <aside class="sidebar sidebar-right collapsed" id="rightSidebar">
+            <button type="button" class="sidebar-right-header" id="rightHeaderToggle" aria-expanded="false">
+                <h3>LAYER &amp; BASEMAP</h3>
+                <span class="chevron" id="rightChevron">▾</span>
+            </button>
+
+            <div class="sidebar-scroll">
+                <div class="section-block">
+                    <div class="section-title">BASE MAP</div>
+                    <div class="segmented-2">
+                        <button class="seg-btn active" data-basemap="light">Light (OSM)</button>
+                        <button class="seg-btn" data-basemap="satellite">Satelit (Esri)</button>
+                    </div>
+                </div>
+
+                <div class="section-block">
+                    <div class="section-title">FILTER KATEGORI ASET</div>
+                    <div class="cat-grid" id="categoryGrid"></div>
+                </div>
+
+                <div class="section-block">
+                    <div class="section-title">OVERLAY &amp; TAMPILAN</div>
+
+                    <label class="toggle-row">
+                        <span>Jalur Penyulang</span>
+                        <input type="checkbox" id="toggleFeeder" checked>
+                        <span class="switch"></span>
+                    </label>
+
+                    <label class="toggle-row">
+                        <span>Marker Clustering</span>
+                        <input type="checkbox" id="toggleCluster" checked>
+                        <span class="switch"></span>
+                    </label>
+
+                    <label class="toggle-row">
+                        <span>Pulse Gangguan</span>
+                        <input type="checkbox" id="togglePulse" checked>
+                        <span class="switch"></span>
+                    </label>
+
+                    <label class="toggle-row">
+                        <span>Tooltip Nama Titik</span>
+                        <input type="checkbox" id="toggleTooltip" checked>
+                        <span class="switch"></span>
+                    </label>
+                </div>
+            </div>
+        </aside>
+    </div>
+
+    <!-- MODAL GRAFIK -->
+    <div class="modal-backdrop hidden" id="chartModal">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <h2>Ringkasan Status per Kabupaten</h2>
+                    <p>Distribusi data titik yang sedang aktif di peta</p>
+                </div>
+                <button class="icon-close" id="closeChartBtn" aria-label="Tutup grafik">×</button>
+            </div>
+            <div class="chart-wrap">
+                <canvas id="summaryChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <script src="js/auth.js?v=5"></script>
+ </body>
+</html>
