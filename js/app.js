@@ -1,5 +1,6 @@
 const DEFAULT_CENTER = [-7.05, 113.45];
 const DEFAULT_ZOOM = 9;
+const LOCATIONS_STORAGE_KEY = "pln_ulp_pmk_locations_v1";
 
 const map = L.map("map", { zoomControl: false }).setView(DEFAULT_CENTER, DEFAULT_ZOOM);
 window.map = map;
@@ -29,8 +30,19 @@ const markerCluster = L.markerClusterGroup({
     showCoverageOnHover: false
 }).addTo(map);
 
+// Load initial locations (localStorage -> global locations -> [])
+function loadInitialLocations() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(LOCATIONS_STORAGE_KEY) || "null");
+        if (Array.isArray(saved) && saved.length > 0) return saved;
+    } catch {
+        // abaikan error parse localStorage
+    }
+    return typeof locations !== "undefined" && Array.isArray(locations) ? [...locations] : [];
+}
+
 // State
-let activeLocations = [...locations];
+let activeLocations = loadInitialLocations();
 let activeStatus = "all";
 let activeDistrict = "all";
 let activeCategory = "all";
@@ -231,7 +243,7 @@ function renderFeederLines(data) {
 
     const byDistrict = {};
     data.forEach(loc => {
-        const key = loc.district.toLowerCase();
+        const key = String(loc.district || "").toLowerCase();
         if (!byDistrict[key]) byDistrict[key] = [];
         byDistrict[key].push(loc);
     });
@@ -258,12 +270,12 @@ function renderLocations() {
 
     const filtered = activeLocations.filter(loc => {
         const matchesSearch =
-            loc.name.toLowerCase().includes(keyword) ||
-            loc.district.toLowerCase().includes(keyword) ||
-            loc.category.toLowerCase().includes(keyword);
-        const matchesDistrict = activeDistrict === "all" || loc.district.toLowerCase() === activeDistrict.toLowerCase();
-        const matchesCategory = activeCategory === "all" || loc.category.toLowerCase() === activeCategory.toLowerCase();
-        const matchesStatus = activeStatus === "all" || loc.status.toLowerCase() === activeStatus.toLowerCase();
+            String(loc.name || "").toLowerCase().includes(keyword) ||
+            String(loc.district || "").toLowerCase().includes(keyword) ||
+            String(loc.category || "").toLowerCase().includes(keyword);
+        const matchesDistrict = activeDistrict === "all" || String(loc.district || "").toLowerCase() === activeDistrict.toLowerCase();
+        const matchesCategory = activeCategory === "all" || String(loc.category || "").toLowerCase() === activeCategory.toLowerCase();
+        const matchesStatus = activeStatus === "all" || String(loc.status || "").toLowerCase() === activeStatus.toLowerCase();
         return matchesSearch && matchesDistrict && matchesCategory && matchesStatus;
     });
 
@@ -387,7 +399,7 @@ function openSummaryChart() {
         borderRadius: 6,
         data: districts.map(d =>
             activeLocations.filter(
-                loc => loc.district.toLowerCase() === d.toLowerCase() &&
+                loc => String(loc.district || "").toLowerCase() === d.toLowerCase() &&
                     (loc.status === st || (st === "Simulasi" && !statuses.includes(loc.status)))
             ).length
         )
@@ -550,19 +562,72 @@ document.getElementById("shareLinkBtn").addEventListener("click", async () => {
     }
 });
 
-// Import Excel / CSV (Topbar), disimpan di server
+// Import Excel / CSV (Topbar), versi statis di browser (localStorage)
 document.getElementById("uploadBtn").addEventListener("click", () => excelUpload.click());
 excelUpload.addEventListener("change", async event => {
     const file = event.target.files[0];
     excelUpload.value = "";
-    if (!file || !confirm("Ganti SEMUA titik di server dengan isi file ini?")) return;
-    const body = new FormData();
-    body.append("file", file);
+    if (!file) return;
+    if (typeof XLSX === "undefined") {
+        alert("SheetJS (xlsx.full.min.js) belum dimuat.");
+        return;
+    }
+    if (!confirm("Ganti SEMUA titik di browser ini dengan isi file ini?")) return;
+
     try {
-        await api("/api/locations/upload", { method: "POST", body });
-        location.reload();
-    } catch (err) { alert(err.message); }
+        const buffer = await file.arrayBuffer();
+        const wb = XLSX.read(new Uint8Array(buffer), { type: "array" });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
+
+        const parsed = rows
+            .map((row, idx) => {
+                const lat = parseFloat(getColumnValue(row, ["lat", "latitude", "latitude (y)", "lintang"]));
+                const lng = parseFloat(getColumnValue(row, ["lng", "lon", "long", "longitude", "longitude (x)", "bujur"]));
+                if (Number.isNaN(lat) || Number.isNaN(lng)) return null;
+
+                return {
+                    id: getColumnValue(row, ["id", "kode"], `LOC-${idx + 1}`),
+                    name: getColumnValue(row, ["name", "nama", "nama key point", "nama_aset", "gardu"], `Titik ${idx + 1}`),
+                    district: getColumnValue(row, ["district", "kabupaten", "wilayah", "ulp", "sheet_ulp"], "Pamekasan"),
+                    category: getColumnValue(row, ["category", "kategori", "pengaman (ref)", "jenis"], "Lainnya"),
+                    status: getColumnValue(row, ["status", "kondisi"], "Normal"),
+                    description: getColumnValue(row, ["description", "deskripsi", "keterangan", "catatan"], "-"),
+                    lat,
+                    lng
+                };
+            })
+            .filter(Boolean);
+
+        if (parsed.length === 0) {
+            alert("Tidak ada baris dengan koordinat lat/lng valid yang ditemukan.");
+            return;
+        }
+
+        activeLocations = parsed;
+        localStorage.setItem(LOCATIONS_STORAGE_KEY, JSON.stringify(activeLocations));
+        if (uploadStatus) uploadStatus.textContent = `${parsed.length} titik dimuat dari ${file.name}`;
+        updateKPIs();
+        renderCategoryGrid();
+        renderLocations();
+        showToast(`${parsed.length} titik berhasil dimuat!`);
+    } catch (err) {
+        alert("Gagal membaca file: " + err.message);
+    }
 });
+
+if (resetDataBtn) {
+    resetDataBtn.addEventListener("click", () => {
+        if (!confirm("Kembalikan daftar titik ke data bawaan awal?")) return;
+        localStorage.removeItem(LOCATIONS_STORAGE_KEY);
+        activeLocations = typeof locations !== "undefined" && Array.isArray(locations) ? [...locations] : [];
+        if (uploadStatus) uploadStatus.textContent = "";
+        updateKPIs();
+        renderCategoryGrid();
+        renderLocations();
+        showToast("Data lokasi direset ke bawaan awal.");
+    });
+}
 
 searchInput.addEventListener("input", renderLocations);
 
@@ -739,7 +804,8 @@ if (urlId) {
         const container = document.getElementById(containerId);
         if (!container || !leafletMap) return;
 
-        let assets = normalizeDataset(window.SERVER_ASSETS || []);
+        const defaultBase = Array.isArray(window.SERVER_ASSETS) ? window.SERVER_ASSETS : [];
+        let assets = normalizeDataset(loadJson(DATA_KEY, defaultBase));
 
         const markerLayer = L.layerGroup().addTo(leafletMap);
         const markers = new Map();
@@ -835,16 +901,15 @@ if (urlId) {
             markers.set(a.id, mk);
         }
 
-        async function applyImportedData(newList, label) {
-            if (!confirm(`Ganti SEMUA aset di server dengan ${newList.length} aset dari file?`)) return;
-            try {
-                assets = normalizeDataset(await api("/api/assets", { method: "PUT", json: normalizeDataset(newList) }));
-                selectedId = null;
-                pickMode = false;
-                el("ftMappingWrap").style.display = "none";
-                rebuildMarkersAndFilters();
-                setMsg(`Tersimpan di server: ${assets.length} aset (${label}).`);
-            } catch (err) { alert("GAGAL tersimpan: " + err.message); }
+        function applyImportedData(newList, label) {
+            if (!confirm(`Ganti SEMUA aset di browser dengan ${newList.length} aset dari file?`)) return;
+            assets = normalizeDataset(newList);
+            saveJson(DATA_KEY, assets);
+            selectedId = null;
+            pickMode = false;
+            el("ftMappingWrap").style.display = "none";
+            rebuildMarkersAndFilters();
+            setMsg(`Tersimpan di browser: ${assets.length} aset (${label}).`);
         }
 
         function parseKeyPoints(wb) {
@@ -1051,7 +1116,6 @@ if (urlId) {
             if (!confirm("Hapus data import & tagging yang tersimpan di browser ini?")) return;
             localStorage.removeItem(DATA_KEY);
             localStorage.removeItem(OVERRIDE_KEY);
-            overrides = {};
             assets = normalizeDataset(defaultBase);
             selectedId = null;
             pickMode = false;
@@ -1060,23 +1124,16 @@ if (urlId) {
             setMsg("Data direset ke bawaan awal.");
         });
 
-        async function persistAsset(a) {
-            try {
-                const { lat, lng, status, catatan, merk, no_jtm, kd_pln, tipe, tgl_inspeksi, posisi_kini } = a;
-                const nc_no = sessionStorage.getItem("role") === "admin" ? a.nc_no : undefined;
-                const setting = sessionStorage.getItem("role") === "admin" ? a.setting : undefined;
-                Object.assign(a, await api(`/api/assets/${encodeURIComponent(a.id)}`, {
-                    method: "PATCH",
-                    json: { lat, lng, status, catatan, merk, no_jtm, kd_pln, tipe, nc_no, posisi_kini, setting, tgl_inspeksi }
-                }));
-                upsertMarker(a);
-                renderList();
-                renderDetail();
-                showToast("Tersimpan di server.");
-            } catch (err) {
-                alert("GAGAL tersimpan: " + err.message);
-                location.reload();
-            }
+        function persistAsset(a) {
+            const now = new Date().toLocaleString("id-ID");
+            const currentUser = sessionStorage.getItem("username") || sessionStorage.getItem("role") || "lokal";
+            a.updated_at = now;
+            a.updated_by = currentUser;
+            saveJson(DATA_KEY, assets);
+            upsertMarker(a);
+            renderList();
+            renderDetail();
+            showToast("Tersimpan di browser.");
         }
 
         function renderStats() {
@@ -1154,6 +1211,7 @@ if (urlId) {
                 el("ftDetail").innerHTML = `<div style="color:#64748b">Pilih aset di daftar untuk tagging koordinat &amp; update status.</div>`;
                 return;
             }
+            const isAdmin = sessionStorage.getItem("role") === "admin";
             el("ftDetail").innerHTML = `
                 <div style="display:flex;justify-content:space-between;align-items:center">
                     <b>${esc(a.nama_aset)}</b>
@@ -1190,10 +1248,10 @@ if (urlId) {
                 </select></label>
                 ${a.posisi_waktu ? `<small>Posisi diubah ${esc(a.posisi_waktu)} oleh ${esc(a.posisi_oleh)}</small>` : ""}
                 ${a.posisi_kini && a.nc_no && a.posisi_kini !== a.nc_no ? `<b style="color:#dc2626">⚠ Tidak sesuai posisi normal</b>` : ""}
-                <label>Posisi normal<select id="inNcNo" class="ft-select" ${sessionStorage.getItem("role") === "admin" ? "" : "disabled"}>
+                <label>Posisi normal<select id="inNcNo" class="ft-select" ${isAdmin ? "" : "disabled"}>
                     ${["", "NC", "NO"].map(v => `<option value="${v}" ${a.nc_no === v ? "selected" : ""}>${v || "Belum diisi"}</option>`).join("")}
                 </select></label>
-                <label>Setting<input id="inSetting" class="ft-input" value="${esc(a.setting)}" ${sessionStorage.getItem("role") === "admin" ? "" : "readonly"} /></label>
+                <label>Setting<input id="inSetting" class="ft-input" value="${esc(a.setting)}" ${isAdmin ? "" : "readonly"} /></label>
                 <label>Inspeksi terakhir<input id="inTgl" type="date" class="ft-input" value="${esc(a.tgl_inspeksi)}" /></label>
                 ${isMapped(a) ? `<a class="btn-gmaps" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/search/?api=1&query=${Number(a.lat)},${Number(a.lng)}">📍 Arahkan di Google Maps</a><a class="btn-gmaps" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${Number(a.lat)},${Number(a.lng)}">👁 Lihat Street View</a>` : ""}
                 <textarea id="inNote" class="ft-textarea" rows="2" placeholder="Catatan lapangan...">${esc(a.catatan)}</textarea>
@@ -1238,11 +1296,17 @@ if (urlId) {
                 a.kd_pln = el("inKdPln").value.trim();
                 a.merk = a.no_jtm;
                 a.tipe = el("inTipe").value.trim();
-                a.nc_no = el("inNcNo").value;
+                if (isAdmin) {
+                    a.nc_no = el("inNcNo").value;
+                    a.setting = el("inSetting").value.trim();
+                }
                 const kini = el("inKini").value;
                 if (kini !== a.posisi_kini && !confirm(`Ubah posisi ${a.nama_aset} menjadi ${kini || "kosong"}? Pastikan sudah sesuai kondisi lapangan.`)) return;
-                a.posisi_kini = kini;
-                a.setting = el("inSetting").value.trim();
+                if (kini !== a.posisi_kini) {
+                    a.posisi_kini = kini;
+                    a.posisi_waktu = new Date().toLocaleString("id-ID");
+                    a.posisi_oleh = sessionStorage.getItem("username") || sessionStorage.getItem("role") || "lokal";
+                }
                 a.tgl_inspeksi = el("inTgl").value;
                 if (isMapped(a) && a.status === "Belum Terpetakan") a.status = "Normal";
                 persistAsset(a);
@@ -1411,22 +1475,9 @@ if (urlId) {
         });
 
         el("ftExportJson").addEventListener("click", () => {
-            downloadBlob(new Blob([JSON.stringify(overrides, null, 2)], { type: "application/json" }), "backup_tagging.json");
+            downloadBlob(new Blob([JSON.stringify(assets, null, 2)], { type: "application/json" }), "backup_tagging.json");
             setMsg("Backup JSON berhasil diunduh.");
         });
-
-        // Ambil perubahan teknisi lain tiap 30 detik (tidak saat sedang mengisi form)
-        setInterval(async () => {
-            const busy = () => pickMode || el("ftDetail").contains(document.activeElement);
-            if (busy()) return;
-            try {
-                const fresh = normalizeDataset(await api("/api/assets"));
-                if (!busy() && JSON.stringify(fresh) !== JSON.stringify(assets)) {
-                    assets = fresh;
-                    rebuildMarkersAndFilters();
-                }
-            } catch { setMsg("Tidak tersambung ke server, data mungkin sudah usang."); }
-        }, 30000);
 
         ["ftSearch", "ftFeeder", "ftFilter"].forEach((id) => el(id).addEventListener("input", renderList));
         rebuildMarkersAndFilters();
